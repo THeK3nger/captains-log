@@ -190,11 +190,16 @@ pub enum Commands {
         id: i64,
     },
 
-    /// Start the LCARS web interface (read-only)
+    /// Start the LCARS web interface
     Serve {
         /// Port to listen on
         #[arg(short, long, default_value_t = 4343)]
         port: u16,
+
+        /// Address to listen on. The interface has no login, so the default only
+        /// accepts connections from this computer; use 0.0.0.0 to open it to your network
+        #[arg(long, default_value = "127.0.0.1")]
+        host: std::net::IpAddr,
 
         /// Open the served page in the default browser
         #[arg(long = "open-browser", alias = "openBrowser")]
