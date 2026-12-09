@@ -83,54 +83,40 @@ pub fn parse_relative_date(input: &str, tz: Option<Tz>) -> Result<NaiveDate, Str
             NaiveDate::from_ymd_opt(year, today.month(), day).ok_or("Invalid date".to_string())
         }
 
-        // Days ago/from now
-        s if s.ends_with("days ago") || s.ends_with("day ago") => {
-            let parts: Vec<&str> = s.split_whitespace().collect();
-            if let Some(num_str) = parts.first()
-                && let Ok(days) = num_str.parse::<i64>()
-            {
-                return Ok(today - Duration::days(days));
-            }
-
-            Err(format!("Could not parse: {}", input))
-        }
+        // Days/weeks ago/from now
+        s if s.ends_with("days ago") || s.ends_with("day ago") => offset_date(today, s, 1, -1),
         s if s.ends_with("days from now") || s.ends_with("day from now") => {
-            let parts: Vec<&str> = s.split_whitespace().collect();
-            if let Some(num_str) = parts.first()
-                && let Ok(days) = num_str.parse::<i64>()
-            {
-                return Ok(today + Duration::days(days));
-            }
-
-            Err(format!("Could not parse: {}", input))
+            offset_date(today, s, 1, 1)
         }
-
-        // Weeks ago/from now
-        s if s.ends_with("weeks ago") || s.ends_with("week ago") => {
-            let parts: Vec<&str> = s.split_whitespace().collect();
-            if let Some(num_str) = parts.first()
-                && let Ok(weeks) = num_str.parse::<i64>()
-            {
-                return Ok(today - Duration::weeks(weeks));
-            }
-
-            Err(format!("Could not parse: {}", input))
-        }
+        s if s.ends_with("weeks ago") || s.ends_with("week ago") => offset_date(today, s, 7, -1),
         s if s.ends_with("weeks from now") || s.ends_with("week from now") => {
-            let parts: Vec<&str> = s.split_whitespace().collect();
-            if let Some(num_str) = parts.first()
-                && let Ok(weeks) = num_str.parse::<i64>()
-            {
-                return Ok(today + Duration::weeks(weeks));
-            }
-
-            Err(format!("Could not parse: {}", input))
+            offset_date(today, s, 7, 1)
         }
 
         // Maybe it is not a relative date, try parsing as YYYY-MM-DD.
         _ => chrono::NaiveDate::parse_from_str(&input, "%Y-%m-%d")
             .map_err(|_| format!("Could not parse: {}", input)),
     }
+}
+
+/// `today` moved by the leading number of `input` times `days_per_unit`, in
+/// direction `sign`. Errors (instead of panicking) when the result is out of range.
+fn offset_date(
+    today: NaiveDate,
+    input: &str,
+    days_per_unit: i64,
+    sign: i64,
+) -> Result<NaiveDate, String> {
+    let count: i64 = input
+        .split_whitespace()
+        .next()
+        .and_then(|n| n.parse().ok())
+        .ok_or_else(|| format!("Could not parse: {input}"))?;
+    count
+        .checked_mul(days_per_unit * sign)
+        .and_then(Duration::try_days)
+        .and_then(|offset| today.checked_add_signed(offset))
+        .ok_or_else(|| format!("Date out of range: {input}"))
 }
 
 pub fn parse_entry_filters(
@@ -172,4 +158,37 @@ fn parse_optional_date(
         .map(|v| parse_relative_date(v, tz))
         .transpose()
         .map_err(|e| anyhow::anyhow!("Invalid {label}: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn offsets_move_today_by_days_and_weeks() {
+        let today = today(None);
+        let parse = |s| parse_relative_date(s, None).unwrap();
+        assert_eq!(parse("3 days ago"), today - Duration::days(3));
+        assert_eq!(parse("1 day from now"), today + Duration::days(1));
+        assert_eq!(parse("2 weeks ago"), today - Duration::weeks(2));
+        assert_eq!(parse("1 week from now"), today + Duration::weeks(1));
+    }
+
+    #[test]
+    fn huge_offsets_are_errors_not_panics() {
+        for input in [
+            "999999999999 days ago",
+            "99999999 weeks from now",
+            "9223372036854775807 weeks ago",
+            "-9223372036854775808 days ago",
+        ] {
+            let err = parse_relative_date(input, None).unwrap_err();
+            assert!(err.contains("out of range"), "{input}: {err}");
+        }
+    }
+
+    #[test]
+    fn non_numeric_offsets_are_rejected() {
+        assert!(parse_relative_date("some days ago", None).is_err());
+    }
 }
