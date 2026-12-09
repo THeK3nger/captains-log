@@ -7,6 +7,7 @@ use axum::{
     routing::{get, post},
 };
 use chrono::{NaiveDateTime, Utc};
+use chrono_tz::Tz;
 use serde::Deserialize;
 use std::sync::{Arc, Mutex};
 
@@ -85,7 +86,13 @@ fn form_error_response(
                 content: &data.content,
                 error: message,
             };
-            templates::entry_form(entry.as_ref(), &journals, query, Some(&draft))
+            templates::entry_form(
+                entry.as_ref(),
+                &journals,
+                query,
+                Some(&draft),
+                state.timezone,
+            )
         }
     };
     page_response(state, headers, query, id, detail).into_response()
@@ -226,6 +233,8 @@ async fn static_handler(Path(path): Path<String>) -> Response {
 #[derive(Clone)]
 struct AppState {
     journal: Arc<Mutex<Journal>>,
+    /// `display.timezone` (system local if `None`) for showing and reading entry times.
+    timezone: Option<Tz>,
 }
 
 fn open_in_browser(url: &str) {
@@ -243,11 +252,17 @@ fn open_in_browser(url: &str) {
     }
 }
 
-pub fn run(db_path: &std::path::Path, port: u16, open_browser: bool) -> Result<()> {
+pub fn run(
+    db_path: &std::path::Path,
+    port: u16,
+    open_browser: bool,
+    timezone: Option<Tz>,
+) -> Result<()> {
     let db = Database::new_with_path(db_path)?;
-    let journal = Journal::new(db);
+    let journal = Journal::new(db).with_timezone(timezone);
     let state = AppState {
         journal: Arc::new(Mutex::new(journal)),
+        timezone,
     };
 
     tokio::runtime::Runtime::new()?.block_on(async move {
@@ -302,15 +317,7 @@ fn page_response(
         detail
     } else {
         let data = sidebar_data(state, query);
-        templates::page(
-            &data.entries,
-            active_id,
-            detail,
-            &data.journals,
-            &data.tags,
-            &data.errors,
-            query,
-        )
+        templates::page(&data, active_id, detail, query, state.timezone)
     };
     Html(markup.into_string())
 }
@@ -326,7 +333,7 @@ async fn entry_handler(
         j.get_entry(id)
     };
     let detail = match result {
-        Ok(Some(entry)) => templates::entry_detail(&entry, &query),
+        Ok(Some(entry)) => templates::entry_detail(&entry, &query, state.timezone),
         Ok(None) => templates::message_panel("ENTRY NOT FOUND", &query),
         Err(err) => {
             eprintln!("unable to load entry {id}: {err:#}");
@@ -409,7 +416,7 @@ async fn new_form_handler(
         j.list_journals()
     };
     let detail = match journals {
-        Ok(journals) => templates::entry_form(None, &journals, &query, None),
+        Ok(journals) => templates::entry_form(None, &journals, &query, None, state.timezone),
         Err(err) => {
             eprintln!("unable to load journals: {err:#}");
             templates::message_panel("UNABLE TO LOAD JOURNALS", &query)
@@ -470,7 +477,7 @@ async fn edit_form_handler(
         Some(id),
         match (result, journals) {
             (Ok(Some(entry)), Ok(journals)) => {
-                templates::entry_form(Some(&entry), &journals, &query, None)
+                templates::entry_form(Some(&entry), &journals, &query, None, state.timezone)
             }
             (Ok(None), _) => templates::message_panel("ENTRY NOT FOUND", &query),
             (Err(err), _) | (_, Err(err)) => {
@@ -504,7 +511,7 @@ async fn update_handler(
                 let extra_tags = form_tags.unwrap_or_else(|| entry.extra_tags());
                 let timestamp = match data.timestamp.as_deref().map(str::trim) {
                     Some("") | None => Ok(entry.timestamp),
-                    Some(value) => parse_local_form_timestamp(value),
+                    Some(value) => parse_local_form_timestamp(value, state.timezone),
                 };
 
                 timestamp.and_then(|timestamp| {
@@ -548,11 +555,11 @@ async fn update_handler(
     }
 }
 
-fn parse_local_form_timestamp(value: &str) -> Result<chrono::DateTime<Utc>> {
+fn parse_local_form_timestamp(value: &str, tz: Option<Tz>) -> Result<chrono::DateTime<Utc>> {
     let naive = NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S")
         .or_else(|_| NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M"))?;
 
-    localize(naive, None).ok_or_else(|| anyhow::anyhow!("invalid local timestamp"))
+    localize(naive, tz).ok_or_else(|| anyhow::anyhow!("invalid local timestamp"))
 }
 
 #[cfg(test)]
@@ -564,6 +571,7 @@ mod tests {
             journal: Arc::new(Mutex::new(Journal::new(
                 Database::new_with_path(":memory:").unwrap(),
             ))),
+            timezone: None,
         }
     }
 
@@ -586,6 +594,7 @@ mod tests {
         db.connection().execute("DROP TABLE entries", []).unwrap();
         let state = AppState {
             journal: Arc::new(Mutex::new(Journal::new(db))),
+            timezone: None,
         };
         let page = index_handler(
             State(state.clone()),
@@ -877,6 +886,38 @@ mod tests {
             tag: Some(tag.into()),
             ..ListQuery::default()
         })
+    }
+
+    #[tokio::test]
+    async fn times_are_shown_and_read_in_the_configured_timezone() {
+        let mut state = state();
+        state.timezone = Some(chrono_tz::Asia::Tokyo);
+        let utc = chrono::DateTime::parse_from_rfc3339("2026-05-01T22:30:00Z")
+            .unwrap()
+            .to_utc();
+        let id = state
+            .journal
+            .lock()
+            .unwrap()
+            .create_entry(NewEntry::new("late night").timestamp(utc))
+            .unwrap();
+
+        let page = entry_handler(
+            State(state.clone()),
+            Path(id),
+            Query(ListQuery::default()),
+            HeaderMap::new(),
+        )
+        .await
+        .0;
+        // 22:30 UTC is 07:30 the next day in Tokyo, in the list and in the detail
+        assert!(page.contains("2026-05-02 07:30"), "{page}");
+        assert!(!page.contains("2026-05-01 22:30"));
+
+        assert_eq!(
+            parse_local_form_timestamp("2026-05-02T07:30", state.timezone).unwrap(),
+            utc
+        );
     }
 
     #[test]

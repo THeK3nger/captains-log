@@ -38,7 +38,7 @@ pub struct DisplayConfig {
     #[serde(default)]
     pub stardate_mode: bool,
 
-    /// IANA timezone name for export timestamps (e.g. "Europe/Rome").
+    /// IANA timezone name for shown, filtered and exported times, in the CLI and the web UI (e.g. "Europe/Rome").
     /// If absent, the system local time is used.
     #[serde(default)]
     pub timezone: Option<String>,
