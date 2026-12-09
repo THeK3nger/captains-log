@@ -24,8 +24,8 @@ tokio = { version = "1", features = ["rt-multi-thread", "net", "macros"] }
 shlex = "2.0.1"
 maud = "0.27.0"
 serde_yaml_ng = "0.10.0"
-ctrlc = "3.5.2"
-ureq = "3.5.2"
+ctrlc = "3.5"
+ureq = "3.6.0"
 
 [[bin]]
 name = "cl"
