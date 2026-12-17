@@ -15,7 +15,7 @@ A terminal-based journaling application written in Rust with SQLite storage.
 ✅ **Tags** - Inline `#tags` plus explicit `--tag`, filtering (AND) in list/search/export, `cl tags` management, web UI chips/filter/form field, ORG/DayOne import, ORG/Markdown/JSON export
 ✅ **Stardate Mode Integration** - Consistent stardate formatting across all entry display commands
 ✅ **Statistics** - `cl stats`: totals, per-journal counts, streaks, average length, busiest weekday, top tags
-✅ **Web UI** - `cl serve` read-only LCARS interface (`--port`, `--open-browser`)
+✅ **Web UI** - `cl serve` LCARS interface (`--port`, `--host`, `--open-browser`); listens on 127.0.0.1 unless `--host` says otherwise
 ✅ **Journals table** - Journals are rows with optional description and color; `cl journals` manages them
 
 ## Build & Test Commands

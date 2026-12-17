@@ -9,6 +9,7 @@ use axum::{
 use chrono::{NaiveDateTime, Utc};
 use chrono_tz::Tz;
 use serde::Deserialize;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex};
 
 mod templates;
@@ -237,6 +238,15 @@ struct AppState {
     timezone: Option<Tz>,
 }
 
+/// URL to open for a server listening on `addr` (`localhost` for a wildcard address).
+fn browser_url(addr: SocketAddr) -> String {
+    if addr.ip().is_unspecified() {
+        format!("http://localhost:{}", addr.port())
+    } else {
+        format!("http://{addr}")
+    }
+}
+
 fn open_in_browser(url: &str) {
     let result = if cfg!(target_os = "macos") {
         std::process::Command::new("open").arg(url).spawn()
@@ -254,6 +264,7 @@ fn open_in_browser(url: &str) {
 
 pub fn run(
     db_path: &std::path::Path,
+    host: IpAddr,
     port: u16,
     open_browser: bool,
     timezone: Option<Tz>,
@@ -280,10 +291,17 @@ pub fn run(
             )
             .with_state(state);
 
-        let listener = tokio::net::TcpListener::bind(format!("0.0.0.0:{port}")).await?;
-        println!("  LCARS interface online → http://localhost:{port}");
+        let addr = SocketAddr::new(host, port);
+        let listener = tokio::net::TcpListener::bind(addr).await?;
+        let url = browser_url(addr);
+        println!("  LCARS interface online → {url}");
+        if host.is_unspecified() {
+            println!(
+                "  Listening on all interfaces: anyone on your network can read and edit entries"
+            );
+        }
         if open_browser {
-            open_in_browser(&format!("http://localhost:{port}"));
+            open_in_browser(&url);
         }
         axum::serve(listener, app).await?;
         anyhow::Ok(())
@@ -918,6 +936,15 @@ mod tests {
             parse_local_form_timestamp("2026-05-02T07:30", state.timezone).unwrap(),
             utc
         );
+    }
+
+    #[test]
+    fn browser_url_uses_localhost_for_wildcard_addresses() {
+        let url = |addr: &str| browser_url(addr.parse().unwrap());
+        assert_eq!(url("127.0.0.1:4343"), "http://127.0.0.1:4343");
+        assert_eq!(url("0.0.0.0:4343"), "http://localhost:4343");
+        assert_eq!(url("[::1]:8080"), "http://[::1]:8080");
+        assert_eq!(url("[::]:8080"), "http://localhost:8080");
     }
 
     #[test]
