@@ -206,10 +206,9 @@ fn parse_org_journal(
                 let mut content_lines = Vec::new();
                 while i < lines.len() {
                     let content_line = lines[i];
-                    if content_line.trim().starts_with("**")
-                        || (content_line.trim().starts_with("* ")
-                            && !content_line.trim().starts_with("** "))
-                    {
+                    // Only a date (*) or entry (**) headline ends the entry:
+                    // deeper headlines are sub-headings of its content.
+                    if matches!(org_headline_level(content_line), Some(1 | 2)) {
                         break;
                     }
                     content_lines.push(content_line);
@@ -296,6 +295,16 @@ fn parse_timestamp(
     None
 }
 
+/// Level of an org headline (the number of leading `*`, which must be
+/// followed by a space or end the line), or `None` if `line` is not one.
+/// `**bold**` is not a headline.
+fn org_headline_level(line: &str) -> Option<usize> {
+    let trimmed = line.trim();
+    let rest = trimmed.trim_start_matches('*');
+    let level = trimmed.len() - rest.len();
+    (level > 0 && (rest.is_empty() || rest.starts_with(' '))).then_some(level)
+}
+
 /// Convert org-mode format to markdown
 fn convert_org_to_markdown(org: &str) -> String {
     let mut result = String::new();
@@ -341,17 +350,11 @@ fn convert_org_to_markdown(org: &str) -> String {
         // Convert org formatting to markdown
         let mut converted = line.to_string();
 
-        // Headings: *** -> ###
-        // Org-mode headings must have a space after the asterisks
-        let is_heading = trimmed.starts_with('*') && {
-            let after_asterisks = trimmed.trim_start_matches('*');
-            after_asterisks.starts_with(' ')
-        };
-
-        if is_heading {
-            let level = trimmed.chars().take_while(|&c| c == '*').count();
+        // Headings inside an entry sit one level below the entry headline
+        // (the export writes `## Heading` as `*** Heading`): *** -> ##
+        if let Some(level) = org_headline_level(line) {
             let rest = trimmed.trim_start_matches('*').trim();
-            converted = format!("{} {}", "#".repeat(level), rest);
+            converted = format!("{} {}", "#".repeat(level.saturating_sub(1).max(1)), rest);
         } else {
             // Bold: *text* -> **text**
             converted = converted.replace("*", "**");
@@ -627,6 +630,30 @@ mod tests {
         ]}"#;
         let entries = parse_dayone_json(json, None).unwrap();
         assert_eq!(importable_tags(&entries[0].tags), ["date-night", "work"]);
+    }
+
+    #[test]
+    fn sub_headings_stay_in_the_entry() {
+        let org = "* Saturday, 07/09/2025\n:PROPERTIES:\n:CREATED:  20250907\n:END:\n\
+                   ** 14:30 Plan\nIntro\n\n*** Details\n\nAfter the heading\n*bold* line\n\
+                   ** 15:00 Next\nSecond\n";
+        let entries = parse_org_journal(org, None, Some(chrono_tz::UTC)).unwrap();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(
+            entries[0].content,
+            "Intro\n\n## Details\n\nAfter the heading\n**bold** line"
+        );
+        assert_eq!(entries[1].content, "Second");
+    }
+
+    #[test]
+    fn headline_levels() {
+        assert_eq!(org_headline_level("* Day"), Some(1));
+        assert_eq!(org_headline_level("** 14:30"), Some(2));
+        assert_eq!(org_headline_level("*** Sub"), Some(3));
+        assert_eq!(org_headline_level("**"), Some(2));
+        assert_eq!(org_headline_level("**bold**"), None);
+        assert_eq!(org_headline_level("text"), None);
     }
 
     #[test]
