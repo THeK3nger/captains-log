@@ -1,9 +1,10 @@
 //! HTML for the web interface. Built with maud, which escapes every
 //! interpolated value by default; only `PreEscaped` content is emitted raw.
 
-use super::ListQuery;
-use crate::journal::{Entry, JournalInfo, TagCount};
+use super::{ListQuery, SidebarData};
+use crate::journal::{Entry, JournalInfo};
 use crate::time::to_local;
+use chrono_tz::Tz;
 use maud::{DOCTYPE, Markup, PreEscaped, html};
 use pulldown_cmark::{Options, Parser as MdParser, html as md_html};
 use std::fmt::Write;
@@ -93,7 +94,12 @@ pub fn select_prompt() -> Markup {
     }
 }
 
-pub fn entry_list(entries: &[Entry], active_id: Option<i64>, filter: &ListQuery) -> Markup {
+pub fn entry_list(
+    entries: &[Entry],
+    active_id: Option<i64>,
+    filter: &ListQuery,
+    tz: Option<Tz>,
+) -> Markup {
     if entries.is_empty() {
         return html! {
             div.placeholder style="height:100%" {
@@ -122,7 +128,7 @@ pub fn entry_list(entries: &[Entry], active_id: Option<i64>, filter: &ListQuery)
                 hx-sync="#entry-detail:replace"
             {
                 div.ei-meta {
-                    span.ei-date { (to_local(&entry.timestamp, None).format("%Y-%m-%d %H:%M")) }
+                    span.ei-date { (to_local(&entry.timestamp, tz).format("%Y-%m-%d %H:%M")) }
                     span.ei-journal title=(entry.journal) { (entry.journal) }
                 }
                 div.ei-title {
@@ -142,9 +148,9 @@ pub fn entry_list(entries: &[Entry], active_id: Option<i64>, filter: &ListQuery)
     }
 }
 
-pub fn entry_detail(entry: &Entry, filter: &ListQuery) -> Markup {
+pub fn entry_detail(entry: &Entry, filter: &ListQuery, tz: Option<Tz>) -> Markup {
     let title = entry.title.as_deref().unwrap_or("UNTITLED ENTRY");
-    let date = to_local(&entry.timestamp, None).format("%Y-%m-%d %H:%M:%S");
+    let date = to_local(&entry.timestamp, tz).format("%Y-%m-%d %H:%M:%S");
 
     let query = filter.url_query();
     html! {
@@ -236,6 +242,7 @@ pub fn entry_form(
     journals: &[JournalInfo],
     filter: &ListQuery,
     draft: Option<&FormDraft>,
+    tz: Option<Tz>,
 ) -> Markup {
     let query = filter.url_query();
     let (action, heading, cancel_target) = match entry {
@@ -259,7 +266,7 @@ pub fn entry_form(
     };
     let (mut title, mut journal, mut content) = (title, journal, content);
     let mut timestamp = entry.map(|e| {
-        to_local(&e.timestamp, None)
+        to_local(&e.timestamp, tz)
             .format("%Y-%m-%dT%H:%M:%S")
             .to_string()
     });
@@ -325,16 +332,20 @@ pub fn entry_form(
 }
 
 /// The full page: sidebar, entry list and `detail` in the main pane.
-/// `journals` fills the sidebar and `tags` the tag filter; `errors` are shown above the entry list; `filter` scopes the entry list and navigation.
+/// The sidebar's journals fill the sidebar and its tags the tag filter; its errors are shown above the entry list; `filter` scopes the entry list and navigation.
 pub fn page(
-    entries: &[Entry],
+    sidebar: &SidebarData,
     active_id: Option<i64>,
     detail: Markup,
-    journals: &[JournalInfo],
-    tags: &[TagCount],
-    errors: &[&str],
     filter: &ListQuery,
+    tz: Option<Tz>,
 ) -> Markup {
+    let SidebarData {
+        entries,
+        journals,
+        tags,
+        errors,
+    } = sidebar;
     let journal = filter.journal();
     let search = filter.search();
     let tag = filter.tag();
@@ -430,7 +441,7 @@ pub fn page(
                             div.entry-list #entry-list aria-label="Entries" {
                                 // A failed load must not masquerade as "no entries".
                                 @if !(entries.is_empty() && !errors.is_empty()) {
-                                    (entry_list(entries, active_id, filter))
+                                    (entry_list(entries, active_id, filter, tz))
                                 }
                             }
                         }

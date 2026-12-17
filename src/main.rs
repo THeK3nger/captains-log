@@ -47,7 +47,7 @@ fn main() -> Result<()> {
         open_browser,
     }) = &cli.command
     {
-        return server::run(&db_path, *host, *port, *open_browser);
+        return server::run(&db_path, *host, *port, *open_browser, config.get_timezone());
     }
 
     let db = Database::new_with_path(&db_path)?;
