@@ -282,8 +282,6 @@ All date-based filters (--date, --since, --until) support both absolute and rela
 ./target/debug/cl export --output last_month.json --since "last month" --format json
 ```
 
-Per-feature implementation and manual-test notes: `docs/feature-log.md`.
-
 ## Future Enhancement Ideas
 - [ ] Additional export formats (CSV, XML)
 - [ ] Additional import formats (Joplin, Notion, etc.)
