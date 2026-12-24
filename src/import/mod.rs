@@ -257,24 +257,9 @@ fn parse_org_date_header(date_str: &str) -> Option<NaiveDate> {
 /// Parse entry header to extract time and title
 fn parse_entry_header(header: &str) -> (Option<&str>, Option<String>) {
     // Format: "14:30 My Title" or just "14:30"
-    let parts: Vec<&str> = header.splitn(2, ' ').collect();
-    if parts.is_empty() {
-        return (None, None);
-    }
-
-    let time_str = parts[0];
-    let title = if parts.len() > 1 {
-        let title_text = parts[1].trim();
-        if title_text.is_empty() {
-            None
-        } else {
-            Some(title_text.to_string())
-        }
-    } else {
-        None
-    };
-
-    (Some(time_str), title)
+    let (time, title) = header.split_once(' ').unwrap_or((header, ""));
+    let title = title.trim();
+    (Some(time), (!title.is_empty()).then(|| title.to_owned()))
 }
 
 /// Parse timestamp from date and time string

@@ -19,6 +19,16 @@ Logs are stored in a SQLite database.
 - **Encryption**: Secure your journal entries with encryption.
 - **Image Support**: Embed images in your journal entries.
 
+## Building for distribution
+
+Use Rust 1.101 or later to build a release binary with build-machine source paths remapped:
+
+```sh
+cargo +1.101.0 --config 'profile.release.trim-paths="object"' build --release
+```
+
+The binary is at `target/release/cl` (`cl.exe` on Windows). Path remapping is best-effort. Regular builds still support Rust 1.100.
+
 ## Audio Recording
 
 `cl record --no-transcribe --max-duration 300` records up to five minutes. Enter or Ctrl+C stops it earlier.
